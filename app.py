@@ -1,5 +1,7 @@
 import io
 import json
+import base64
+import requests
 import os
 import pandas as pd
 import streamlit as st
@@ -34,18 +36,53 @@ if not st.session_state.authenticated:
             st.error("Incorrect password.")
     st.stop()
 # --- FILE HELPERS (MEMORY & WATCHLIST) ---
-def load_json(filepath, default):
-    if os.path.exists(filepath):
+def _gh_config(filename):
+    token = st.secrets.get("GITHUB_TOKEN")
+    repo = st.secrets.get("GITHUB_DATA_REPO")
+    if not token or not repo:
+        return None, None
+    url = f"https://api.github.com/repos/{repo}/contents/{filename}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    return url, headers
+
+def load_json(filename, default):
+    url, headers = _gh_config(filename)
+    if url:
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            r = requests.get(url, headers=headers, timeout=10)
+            if r.status_code == 200:
+                content = base64.b64decode(r.json()["content"]).decode("utf-8")
+                return json.loads(content)
+        except Exception:
+            pass
+    if os.path.exists(filename):
+        try:
+            with open(filename, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             return default
     return default
 
-def save_json(filepath, data):
-    with open(filepath, "w", encoding="utf-8") as f:
+def save_json(filename, data):
+    with open(filename, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
+    url, headers = _gh_config(filename)
+    if url:
+        try:
+            sha = None
+            r = requests.get(url, headers=headers, timeout=10)
+            if r.status_code == 200:
+                sha = r.json().get("sha")
+            encoded = base64.b64encode(json.dumps(data, indent=2).encode("utf-8")).decode("utf-8")
+            payload = {"message": f"Update {filename}", "content": encoded}
+            if sha:
+                payload["sha"] = sha
+            requests.put(url, headers=headers, json=payload, timeout=10)
+        except Exception:
+            pass
 
 memories = load_json(MEMORY_FILE, [])
 watchlist = load_json(WATCHLIST_FILE, DEFAULT_WATCHLIST)
@@ -405,8 +442,7 @@ with tab7:
         if st.button("💾 Add to Portfolio", type="primary"):
             if p_ticker:
                 portfolio.append({"ticker": p_ticker, "qty": p_qty, "buy_price": p_buy})
-                with open(PORTFOLIO_FILE, "w", encoding="utf-8") as f:
-                    json.dump(portfolio, f, indent=2)
+                save_json(PORTFOLIO_FILE, portfolio)
                 st.success(f"Added {p_qty} shares of {p_ticker}.")
                 st.rerun()
             else:
@@ -486,6 +522,5 @@ with tab7:
             )
             if st.button("🗑️ Remove Selected"):
                 portfolio.pop(remove_idx)
-                with open(PORTFOLIO_FILE, "w", encoding="utf-8") as f:
-                    json.dump(portfolio, f, indent=2)
+                save_json(PORTFOLIO_FILE, portfolio)
                 st.rerun()
