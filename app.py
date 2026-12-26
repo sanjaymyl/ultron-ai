@@ -1,0 +1,343 @@
+import io
+import json
+import os
+import pandas as pd
+import streamlit as st
+import yfinance as yf
+from gtts import gTTS
+from google import genai
+from google.genai import types, errors
+
+# 1. Paste your Gemini API key inside the quotes below
+API_KEY = "GEMINI_API_KEY"
+
+# Auto-Backup Brain: Ultron tries these models in order if one is busy
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
+MEMORY_FILE = "ultron_memory.json"
+WATCHLIST_FILE = "ultron_watchlist.json"
+DEFAULT_WATCHLIST = ["RELIANCE.NS", "TCS.NS", "INFY.NS", "NVDA", "AAPL"]
+
+st.set_page_config(page_title="ULTRON: Global AI Market Desk", page_icon="🤖", layout="wide")
+
+# --- FILE HELPERS (MEMORY & WATCHLIST) ---
+def load_json(filepath, default):
+    if os.path.exists(filepath):
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return default
+    return default
+
+def save_json(filepath, data):
+    with open(filepath, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+
+memories = load_json(MEMORY_FILE, [])
+watchlist = load_json(WATCHLIST_FILE, DEFAULT_WATCHLIST)
+memory_context = "\n".join(f"- {m}" for m in memories) if memories else "No saved memories yet."
+
+client = genai.Client(api_key=API_KEY)
+
+# --- AUTO-BACKUP AI CALLER ---
+def ask_ultron(contents, system_instruction=None):
+    """Calls Gemini with automatic fallback if a model returns 503 or 429."""
+    last_error = None
+    config = types.GenerateContentConfig(system_instruction=system_instruction) if system_instruction else None
+
+    for model_name in MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config
+            )
+            return response.text, model_name
+        except errors.APIError as e:
+            last_error = e
+            if e.code in (429, 500, 503, 504):
+                continue
+            raise e
+    raise last_error
+
+def speak_text(text):
+    """Converts Ultron's text reply into playable audio."""
+    clean_text = text.replace("*", "").replace("#", "")[:1500]
+    tts = gTTS(text=clean_text, lang="en")
+    audio_fp = io.BytesIO()
+    tts.write_to_fp(audio_fp)
+    audio_fp.seek(0)
+    st.audio(audio_fp, format="audio/mpeg", autoplay=True)
+
+# --- SIDEBAR SETTINGS ---
+with st.sidebar:
+    st.header("⚙️ Settings")
+    user_name = st.text_input("What should Ultron call you?", value="Sanjay")
+    if not user_name.strip():
+        user_name = "Boss"
+    st.caption(f"Ultron will address you as **{user_name}**.")
+    st.divider()
+    st.metric("🧠 Saved Memories", len(memories))
+    st.metric("📋 Watchlist Stocks", len(watchlist))
+
+st.title("🤖 ULTRON: Global AI Market Desk")
+st.caption("Pre-Open Scans • Watchlist Scanner • Instant Stock Analysis • Voice, Chat & Memory")
+
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "🌍 Global Premarket Brief",
+    "📋 Watchlist Scanner",
+    "📈 Analyze Any Stock",
+    "🎙️ Voice Mode",
+    "💬 Chat with Ultron",
+    "🧠 Memory Bank"
+])
+
+# --- TAB 1: GLOBAL PREMARKET BRIEF ---
+with tab1:
+    st.subheader("Global Market Snapshot & AI Premarket Brief")
+    if st.button("🚀 Run Premarket Scan", type="primary"):
+        with st.spinner("Scanning global futures, indices, and commodities..."):
+            symbols = {
+                "S&P 500 Futures": "ES=F",
+                "Nasdaq Futures": "NQ=F",
+                "Nifty 50 (India)": "^NSEI",
+                "FTSE 100 (UK)": "^FTSE",
+                "Nikkei 225 (Japan)": "^N225",
+                "Gold": "GC=F",
+                "Crude Oil": "CL=F"
+            }
+            cols = st.columns(4)
+            market_snapshot = []
+
+            for i, (name, sym) in enumerate(symbols.items()):
+                try:
+                    info = yf.Ticker(sym).info
+                    price = info.get("regularMarketPrice") or info.get("previousClose")
+                    prev = info.get("previousClose")
+                    if price and prev:
+                        chg = ((price - prev) / prev) * 100
+                        cols[i % 4].metric(name, f"{price:,.2f}", f"{chg:+.2f}%")
+                        market_snapshot.append(f"- {name} ({sym}): {price:.2f} ({chg:+.2f}%)")
+                except Exception:
+                    market_snapshot.append(f"- {name} ({sym}): Data unavailable")
+
+            prompt = f"""
+            Act as a Global AI Market Desk briefing {user_name}.
+            Known user preferences and notes:
+            {memory_context}
+
+            Here is the latest global market snapshot:
+            {chr(10).join(market_snapshot)}
+
+            Provide a crisp Premarket Brief with:
+            1. Overall Global Risk Sentiment (Risk-On / Risk-Off / Mixed)
+            2. Key Takeaways across US, Asia/India, Europe, and Commodities
+            3. What traders should watch at the market open (tailored to {user_name}'s notes if relevant).
+            """
+            reply_text, used_model = ask_ultron(prompt)
+            st.markdown("---")
+            st.markdown(reply_text)
+            st.caption(f"Powered by `{used_model}`")
+
+# --- TAB 2: WATCHLIST SCANNER ---
+with tab2:
+    st.subheader("📋 Multi-Stock Watchlist Scanner")
+    watchlist_input = st.text_input(
+        "Your Watchlist (comma-separated tickers; add .NS for NSE India):",
+        value=", ".join(watchlist)
+    )
+
+    col_save, col_scan = st.columns([1, 2])
+    if col_save.button("💾 Save Watchlist"):
+        cleaned = [t.strip().upper() for t in watchlist_input.split(",") if t.strip()]
+        if cleaned:
+            save_json(WATCHLIST_FILE, cleaned)
+            st.success("Watchlist saved!")
+            st.rerun()
+
+    if col_scan.button("🔍 Scan Entire Watchlist", type="primary"):
+        tickers = [t.strip().upper() for t in watchlist_input.split(",") if t.strip()]
+        with st.spinner(f"Scanning {len(tickers)} stocks..."):
+            rows = []
+            for sym in tickers:
+                try:
+                    info = yf.Ticker(sym).info
+                    price = info.get("currentPrice") or info.get("regularMarketPrice")
+                    prev = info.get("previousClose")
+                    chg = ((price - prev) / prev) * 100 if (price and prev) else None
+                    pe = info.get("trailingPE")
+                    high_52 = info.get("fiftyTwoWeekHigh")
+                    low_52 = info.get("fiftyTwoWeekLow")
+                    rows.append({
+                        "Ticker": sym,
+                        "Company": info.get("shortName", sym),
+                        "Price": round(price, 2) if price else None,
+                        "Day Change (%)": round(chg, 2) if chg is not None else None,
+                        "P/E": round(pe, 2) if isinstance(pe, (int, float)) else None,
+                        "52W Low": round(low_52, 2) if low_52 else None,
+                        "52W High": round(high_52, 2) if high_52 else None,
+                    })
+                except Exception:
+                    rows.append({"Ticker": sym, "Company": "Error fetching data"})
+
+            df = pd.DataFrame(rows)
+            st.dataframe(df, use_container_width=True, hide_index=True)
+
+            prompt = f"""
+            Act as an AI Global Equity Copilot briefing {user_name}.
+            Known user preferences and notes:
+            {memory_context}
+
+            Here is {user_name}'s live watchlist scan:
+            {df.to_string(index=False)}
+
+            Provide a crisp Watchlist Action Report:
+            1. **Top Mover / Momentum Leader**
+            2. **Biggest Dip / Pullback to Watch**
+            3. **Valuation & Positioning Check** (who looks stretched vs reasonable)
+            4. **Quick Priority Ranking** of which 1-2 tickers deserve attention first today.
+            (Include a brief note that this is for informational purposes, not financial advice.)
+            """
+            reply_text, used_model = ask_ultron(prompt)
+            st.markdown("---")
+            st.markdown(reply_text)
+            st.caption(f"Powered by `{used_model}`")
+
+# --- TAB 3: ANALYZE ANY STOCK ---
+with tab3:
+    st.subheader("On-Demand Global Stock Breakdown")
+    ticker = st.text_input("Enter Stock Ticker (add .NS for NSE India, e.g., RELIANCE.NS, TCS.NS, NVDA, AAPL):", "NVDA")
+
+    if st.button("🔍 Analyze Stock", type="primary"):
+        with st.spinner(f"Pulling live data and chart for {ticker.upper()}..."):
+            try:
+                stock = yf.Ticker(ticker.upper())
+                info = stock.info
+                hist = stock.history(period="3mo")
+
+                name = info.get("longName", ticker.upper())
+                currency = info.get("currency", "")
+                price = info.get("currentPrice") or info.get("regularMarketPrice")
+                premarket = info.get("preMarketPrice")
+                high_52 = info.get("fiftyTwoWeekHigh")
+                low_52 = info.get("fiftyTwoWeekLow")
+                pe_ratio = info.get("trailingPE")
+
+                st.markdown(f"### {name} ({ticker.upper()})")
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Current Price", f"{price} {currency}" if price else "N/A")
+                c2.metric("Premarket Price", f"{premarket} {currency}" if premarket else "Inactive")
+                c3.metric("P/E Ratio", f"{pe_ratio:.2f}" if isinstance(pe_ratio, (int, float)) else "N/A")
+                c4.metric("52-Week Range", f"{low_52} - {high_52}")
+
+                if not hist.empty:
+                    st.line_chart(hist["Close"], use_container_width=True)
+
+                news_items = stock.news[:3] if stock.news else []
+                headlines = [f"- {item.get('content', {}).get('title') or item.get('title')}" for item in news_items if (item.get('content', {}).get('title') or item.get('title'))]
+
+                prompt = f"""
+                Act as an AI Global Equity Copilot briefing {user_name}.
+                Known user preferences and notes:
+                {memory_context}
+
+                Analyze {name} ({ticker.upper()}):
+                Price: {price} {currency} | Premarket: {premarket} | 52W Range: {low_52}-{high_52} | P/E: {pe_ratio}
+                Recent Headlines:
+                {chr(10).join(headlines) if headlines else 'No recent headlines.'}
+
+                Give a structured breakdown covering:
+                1. Premarket / Price Action Snapshot
+                2. Fundamentals
+                3. Technical Context
+                4. News & Sentiment
+                5. Key Risks & Bull/Bear Case
+                (Add a brief note that this is for informational purposes, not financial advice.)
+                """
+                reply_text, used_model = ask_ultron(prompt)
+                st.markdown(reply_text)
+                st.caption(f"Powered by `{used_model}`")
+            except Exception as e:
+                st.error(f"Could not fetch data for '{ticker}'. Error: {e}")
+
+# --- TAB 4: VOICE MODE (TALK TO ULTRON) ---
+with tab4:
+    st.subheader(f"🎙️ Speak to Ultron ({user_name})")
+    st.write("Click the microphone icon below, ask Ultron a question, and stop recording to hear him reply.")
+
+    audio_value = st.audio_input("Record your voice message")
+
+    if audio_value:
+        with st.spinner("Ultron is listening and thinking..."):
+            audio_bytes = audio_value.read()
+            reply_text, used_model = ask_ultron([
+                types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),
+                f"Listen to the user's audio and respond directly as Ultron—a sharp, concise, intelligent personal AI assistant. Always address the user as {user_name}. Keep the spoken answer clear and under 4 sentences. Here are {user_name}'s saved memories to keep in mind:\n{memory_context}"
+            ])
+            st.markdown(f"**Ultron:** {reply_text}")
+            speak_text(reply_text)
+            st.caption(f"Powered by `{used_model}`")
+
+# --- TAB 5: CHAT WITH ULTRON ---
+with tab5:
+    st.subheader(f"Talk to Ultron ({user_name})")
+    st.caption("Tip: Start any message with `remember:` to save a permanent note to Ultron's memory.")
+    if "messages" not in st.session_state:
+        st.session_state.messages = []
+
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    if user_prompt := st.chat_input("Ask Ultron anything..."):
+        st.session_state.messages.append({"role": "user", "content": user_prompt})
+        with st.chat_message("user"):
+            st.markdown(user_prompt)
+
+        if user_prompt.lower().startswith("remember:"):
+            note = user_prompt[len("remember:"):].strip()
+            if note:
+                memories.append(note)
+                save_json(MEMORY_FILE, memories)
+                reply_text = f"Got it, {user_name}. I have permanently stored this in my memory: **\"{note}\"**"
+            else:
+                reply_text = f"Tell me what you want me to remember after `remember:`, {user_name}."
+            with st.chat_message("assistant"):
+                st.markdown(reply_text)
+            st.session_state.messages.append({"role": "assistant", "content": reply_text})
+            st.rerun()
+        else:
+            with st.chat_message("assistant"):
+                reply_text, used_model = ask_ultron(
+                    user_prompt,
+                    system_instruction=f"You are Ultron, a sharp, intelligent personal AI assistant and Global Market Analyst. Always address the user as {user_name}. Use these saved memories about {user_name} when relevant:\n{memory_context}"
+                )
+                st.markdown(reply_text)
+                st.caption(f"Powered by `{used_model}`")
+            st.session_state.messages.append({"role": "assistant", "content": reply_text})
+
+# --- TAB 6: MEMORY BANK ---
+with tab6:
+    st.subheader("🧠 Ultron's Long-Term Memory Bank")
+    st.write("Anything you add here is saved to `ultron_memory.json` on your PC and remembered across sessions.")
+
+    new_memory = st.text_input("Add a new memory, preference, or goal:", placeholder="e.g., I prefer long-term investing in Indian IT and US AI stocks")
+    if st.button("💾 Save Memory", type="primary"):
+        if new_memory.strip():
+            memories.append(new_memory.strip())
+            save_json(MEMORY_FILE, memories)
+            st.success("Memory saved!")
+            st.rerun()
+
+    st.divider()
+    if memories:
+        st.markdown("### Saved Memories")
+        for idx, mem in enumerate(memories):
+            col_text, col_btn = st.columns([5, 1])
+            col_text.markdown(f"- {mem}")
+            if col_btn.button("🗑️ Delete", key=f"del_{idx}"):
+                memories.pop(idx)
+                save_json(MEMORY_FILE, memories)
+                st.rerun()
+    else:
+        st.info("No memories saved yet. Add one above or type `remember: ...` in Chat Mode.")
