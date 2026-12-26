@@ -219,62 +219,96 @@ with tab2:
             st.caption(f"Powered by `{used_model}`")
 
 # --- TAB 3: ANALYZE ANY STOCK ---
+# --- TAB 3: ANALYZE ANY STOCK (PRO INDICATORS) ---
 with tab3:
-    st.subheader("On-Demand Global Stock Breakdown")
-    ticker = st.text_input("Enter Stock Ticker (add .NS for NSE India, e.g., RELIANCE.NS, TCS.NS, NVDA, AAPL):", "NVDA")
+    st.subheader("📈 Pro Stock Analyzer (50/200 DMA + RSI 14)")
+    c_in, c_btn = st.columns([3, 1])
+    ticker_input = c_in.text_input(
+        "Enter Stock Ticker (e.g., RELIANCE.NS, TCS.NS, NVDA, AAPL):",
+        value="RELIANCE.NS"
+    ).strip().upper()
 
-    if st.button("🔍 Analyze Stock", type="primary"):
-        with st.spinner(f"Pulling live data and chart for {ticker.upper()}..."):
-            try:
-                stock = yf.Ticker(ticker.upper())
-                info = stock.info
-                hist = stock.history(period="3mo")
+    if c_btn.button("🔍 Analyze Stock", type="primary", use_container_width=True):
+        if not ticker_input:
+            st.warning("Please enter a stock ticker.")
+        else:
+            with st.spinner(f"Fetching 1-year data & indicators for {ticker_input}..."):
+                try:
+                    tk = yf.Ticker(ticker_input)
+                    hist = tk.history(period="1y")
 
-                name = info.get("longName", ticker.upper())
-                currency = info.get("currency", "")
-                price = info.get("currentPrice") or info.get("regularMarketPrice")
-                premarket = info.get("preMarketPrice")
-                high_52 = info.get("fiftyTwoWeekHigh")
-                low_52 = info.get("fiftyTwoWeekLow")
-                pe_ratio = info.get("trailingPE")
+                    if hist.empty:
+                        st.error(f"No data found for '{ticker_input}'. Check the ticker symbol.")
+                    else:
+                        # 1. Calculate 50-day & 200-day Moving Averages
+                        hist["SMA 50"] = hist["Close"].rolling(window=50).mean()
+                        hist["SMA 200"] = hist["Close"].rolling(window=200).mean()
 
-                st.markdown(f"### {name} ({ticker.upper()})")
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Current Price", f"{price} {currency}" if price else "N/A")
-                c2.metric("Premarket Price", f"{premarket} {currency}" if premarket else "Inactive")
-                c3.metric("P/E Ratio", f"{pe_ratio:.2f}" if isinstance(pe_ratio, (int, float)) else "N/A")
-                c4.metric("52-Week Range", f"{low_52} - {high_52}")
+                        # 2. Calculate 14-day RSI
+                        delta = hist["Close"].diff()
+                        gain = delta.where(delta > 0, 0.0).rolling(window=14).mean()
+                        loss = (-delta.where(delta < 0, 0.0)).rolling(window=14).mean()
+                        rs = gain / loss
+                        hist["RSI (14)"] = 100 - (100 / (1 + rs))
 
-                if not hist.empty:
-                    st.line_chart(hist["Close"], use_container_width=True)
+                        latest_close = float(hist["Close"].iloc[-1])
+                        prev_close = float(hist["Close"].iloc[-2]) if len(hist) > 1 else latest_close
+                        day_chg_pct = ((latest_close - prev_close) / prev_close) * 100
+                        latest_sma50 = hist["SMA 50"].iloc[-1]
+                        latest_sma200 = hist["SMA 200"].iloc[-1]
+                        latest_rsi = hist["RSI (14)"].iloc[-1]
 
-                news_items = stock.news[:3] if stock.news else []
-                headlines = [f"- {item.get('content', {}).get('title') or item.get('title')}" for item in news_items if (item.get('content', {}).get('title') or item.get('title'))]
+                        sym = "₹" if ticker_input.endswith((".NS", ".BO")) else "$"
 
-                prompt = f"""
-                Act as an AI Global Equity Copilot briefing {user_name}.
-                Known user preferences and notes:
-                {memory_context}
+                        # RSI status label
+                        if pd.isna(latest_rsi):
+                            rsi_label = "N/A"
+                        elif latest_rsi >= 70:
+                            rsi_label = "Overbought"
+                        elif latest_rsi <= 30:
+                            rsi_label = "Oversold"
+                        else:
+                            rsi_label = "Neutral"
 
-                Analyze {name} ({ticker.upper()}):
-                Price: {price} {currency} | Premarket: {premarket} | 52W Range: {low_52}-{high_52} | P/E: {pe_ratio}
-                Recent Headlines:
-                {chr(10).join(headlines) if headlines else 'No recent headlines.'}
+                        # Trend status (Golden Cross vs Death Cross)
+                        if pd.notna(latest_sma50) and pd.notna(latest_sma200):
+                            trend = "Bullish (50 > 200)" if latest_sma50 > latest_sma200 else "Bearish (50 < 200)"
+                        else:
+                            trend = "Insufficient Data"
 
-                Give a structured breakdown covering:
-                1. Premarket / Price Action Snapshot
-                2. Fundamentals
-                3. Technical Context
-                4. News & Sentiment
-                5. Key Risks & Bull/Bear Case
-                (Add a brief note that this is for informational purposes, not financial advice.)
-                """
-                reply_text, used_model = ask_ultron(prompt)
-                st.markdown(reply_text)
-                st.caption(f"Powered by `{used_model}`")
-            except Exception as e:
-                st.error(f"Could not fetch data for '{ticker}'. Error: {e}")
+                        # KPI Row
+                        m1, m2, m3, m4 = st.columns(4)
+                        m1.metric("Last Price", f"{sym}{latest_close:,.2f}", f"{day_chg_pct:+.2f}%")
+                        m2.metric("RSI (14)", f"{latest_rsi:.1f}" if pd.notna(latest_rsi) else "N/A", rsi_label)
+                        m3.metric("50-Day MA", f"{sym}{latest_sma50:,.2f}" if pd.notna(latest_sma50) else "N/A")
+                        m4.metric("200-Day MA", f"{sym}{latest_sma200:,.2f}" if pd.notna(latest_sma200) else "N/A")
 
+                        st.caption(f"**Trend Signal:** {trend}")
+
+                        # Charts
+                        st.markdown("#### Price & Moving Averages (1 Year)")
+                        st.line_chart(hist[["Close", "SMA 50", "SMA 200"]])
+
+                        st.markdown("#### RSI (14) Momentum")
+                        st.line_chart(hist[["RSI (14)"]])
+
+                        # AI Technical Verdict
+                        with st.spinner("Ultron is generating technical analysis..."):
+                            prompt = (
+                                f"Address the user as {user_name}. Provide a concise technical brief for {ticker_input}:\n"
+                                f"- Current Price: {sym}{latest_close:.2f} ({day_chg_pct:+.2f}% today)\n"
+                                f"- 50-Day SMA: {f'{sym}{latest_sma50:.2f}' if pd.notna(latest_sma50) else 'N/A'}\n"
+                                f"- 200-Day SMA: {f'{sym}{latest_sma200:.2f}' if pd.notna(latest_sma200) else 'N/A'}\n"
+                                f"- Trend: {trend}\n"
+                                f"- RSI (14): {f'{latest_rsi:.1f} ({rsi_label})' if pd.notna(latest_rsi) else 'N/A'}\n\n"
+                                "Summarize the trend, momentum, key support/resistance zones to watch, and a clear risk note."
+                            )
+                            reply_text, used_model = ask_ultron(prompt)
+                            st.markdown("### 🤖 Ultron's Technical Verdict")
+                            st.markdown(reply_text)
+                            st.caption(f"Analyzed by {used_model}")
+                except Exception as e:
+                    st.error(f"Error analyzing {ticker_input}: {e}")
 # --- TAB 4: VOICE MODE (TALK TO ULTRON) ---
 with tab4:
     st.subheader(f"🎙️ Speak to Ultron ({user_name})")
