@@ -18,7 +18,20 @@ WATCHLIST_FILE = "ultron_watchlist.json"
 DEFAULT_WATCHLIST = ["RELIANCE.NS", "TCS.NS", "INFY.NS", "NVDA", "AAPL"]
 
 st.set_page_config(page_title="ULTRON: Global AI Market Desk", page_icon="🤖", layout="wide")
+# --- PASSWORD PROTECTION ---
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
 
+if not st.session_state.authenticated:
+    st.title("🔐 ULTRON Access Control")
+    pwd = st.text_input("Enter password to unlock Ultron:", type="password")
+    if st.button("Unlock", type="primary"):
+        if pwd == st.secrets.get("APP_PASSWORD"):
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Incorrect password.")
+    st.stop()
 # --- FILE HELPERS (MEMORY & WATCHLIST) ---
 def load_json(filepath, default):
     if os.path.exists(filepath):
