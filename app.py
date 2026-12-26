@@ -97,7 +97,15 @@ with st.sidebar:
 st.title("🤖 ULTRON: Global AI Market Desk")
 st.caption("Pre-Open Scans • Watchlist Scanner • Instant Stock Analysis • Voice, Chat & Memory")
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    "🌍 Global Premarket Brief",
+    "📋 Watchlist Scanner",
+    "📈 Analyze Any Stock",
+    "🎙️ Voice Mode",
+    "💬 Chat with Ultron",
+    "🧠 Memory Bank",
+    "💼 Portfolio Tracker"
+])
     "🌍 Global Premarket Brief",
     "📋 Watchlist Scanner",
     "📈 Analyze Any Stock",
@@ -355,3 +363,13 @@ with tab6:
                 st.rerun()
     else:
         st.info("No memories saved yet. Add one above or type `remember: ...` in Chat Mode.")
+
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    "🌍 Global Premarket Brief",
+    "📋 Watchlist Scanner",
+    "📈 Analyze Any Stock",
+    "🎙️ Voice Mode",
+    "💬 Chat with Ultron",
+    "🧠 Memory Bank",
+    "💼 Portfolio Tracker"
+])
