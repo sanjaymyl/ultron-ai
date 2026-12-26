@@ -80,9 +80,13 @@ def save_json(filename, data):
             payload = {"message": f"Update {filename}", "content": encoded}
             if sha:
                 payload["sha"] = sha
-            requests.put(url, headers=headers, json=payload, timeout=10)
-        except Exception:
-            pass
+res = requests.put(url, headers=headers, json=payload, timeout=10)
+            if res.status_code not in (200, 201):
+                st.error(f"GitHub Save Error {res.status_code}: {res.text}")
+                st.stop()
+        except Exception as e:
+            st.error(f"GitHub Exception: {e}")
+            st.stop()
 
 memories = load_json(MEMORY_FILE, [])
 watchlist = load_json(WATCHLIST_FILE, DEFAULT_WATCHLIST)
