@@ -80,7 +80,7 @@ def save_json(filename, data):
             payload = {"message": f"Update {filename}", "content": encoded}
             if sha:
                 payload["sha"] = sha
-res = requests.put(url, headers=headers, json=payload, timeout=10)
+            res = requests.put(url, headers=headers, json=payload, timeout=10)
             if res.status_code not in (200, 201):
                 st.error(f"GitHub Save Error {res.status_code}: {res.text}")
                 st.stop()
