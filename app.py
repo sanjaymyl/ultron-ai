@@ -9,7 +9,7 @@ from google import genai
 from google.genai import types, errors
 
 # 1. Paste your Gemini API key inside the quotes below
-API_KEY = "GEMINI_API_KEY"
+API_KEY = st.secrets["GEMINI_API_KEY"]
 
 # Auto-Backup Brain: Ultron tries these models in order if one is busy
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
