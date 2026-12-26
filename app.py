@@ -106,14 +106,6 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "🧠 Memory Bank",
     "💼 Portfolio Tracker"
 ])
-    "🌍 Global Premarket Brief",
-    "📋 Watchlist Scanner",
-    "📈 Analyze Any Stock",
-    "🎙️ Voice Mode",
-    "💬 Chat with Ultron",
-    "🧠 Memory Bank"
-])
-
 # --- TAB 1: GLOBAL PREMARKET BRIEF ---
 with tab1:
     st.subheader("Global Market Snapshot & AI Premarket Brief")
