@@ -97,6 +97,7 @@ with st.sidebar:
 st.title("🤖 ULTRON: Global AI Market Desk")
 st.caption("Pre-Open Scans • Watchlist Scanner • Instant Stock Analysis • Voice, Chat & Memory")
 
+
 tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "🌍 Global Premarket Brief",
     "📋 Watchlist Scanner",
@@ -356,12 +357,101 @@ with tab6:
     else:
         st.info("No memories saved yet. Add one above or type `remember: ...` in Chat Mode.")
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
-    "🌍 Global Premarket Brief",
-    "📋 Watchlist Scanner",
-    "📈 Analyze Any Stock",
-    "🎙️ Voice Mode",
-    "💬 Chat with Ultron",
-    "🧠 Memory Bank",
-    "💼 Portfolio Tracker"
-])
+# --- TAB 7: PORTFOLIO TRACKER ---
+with tab7:
+    st.subheader("💼 Live Portfolio & P&L Tracker")
+    portfolio = load_json(PORTFOLIO_FILE, [])
+
+    with st.expander("➕ Add a Stock Holding", expanded=(len(portfolio) == 0)):
+        c1, c2, c3 = st.columns(3)
+        p_ticker = c1.text_input("Ticker (e.g., RELIANCE.NS, NVDA)").strip().upper()
+        p_qty = c2.number_input("Quantity", min_value=0.01, value=1.0, step=1.0)
+        p_buy = c3.number_input("Avg Buy Price", min_value=0.01, value=100.0, step=1.0)
+
+        if st.button("💾 Add to Portfolio", type="primary"):
+            if p_ticker:
+                portfolio.append({"ticker": p_ticker, "qty": p_qty, "buy_price": p_buy})
+                with open(PORTFOLIO_FILE, "w", encoding="utf-8") as f:
+                    json.dump(portfolio, f, indent=2)
+                st.success(f"Added {p_qty} shares of {p_ticker}.")
+                st.rerun()
+            else:
+                st.warning("Please enter a valid stock ticker.")
+
+    if not portfolio:
+        st.info("No holdings yet. Add your first stock above to track live Profit & Loss.")
+    else:
+        rows = []
+        totals = {}
+
+        with st.spinner("Fetching live market prices..."):
+            for item in portfolio:
+                t = item["ticker"]
+                qty = float(item["qty"])
+                buy = float(item["buy_price"])
+                try:
+                    tk = yf.Ticker(t)
+                    live_price = tk.fast_info.get("last_price")
+                    if not live_price:
+                        live_price = float(tk.history(period="5d")["Close"].iloc[-1])
+                    currency = "INR" if t.endswith((".NS", ".BO")) else "USD"
+                    invested = qty * buy
+                    current = qty * live_price
+                    pnl = current - invested
+                    pnl_pct = (pnl / invested) * 100 if invested else 0.0
+
+                    totals.setdefault(currency, {"invested": 0.0, "current": 0.0})
+                    totals[currency]["invested"] += invested
+                    totals[currency]["current"] += current
+
+                    rows.append({
+                        "Ticker": t,
+                        "Currency": currency,
+                        "Qty": qty,
+                        "Buy Price": round(buy, 2),
+                        "Live Price": round(live_price, 2),
+                        "Invested": round(invested, 2),
+                        "Current Value": round(current, 2),
+                        "P&L": round(pnl, 2),
+                        "P&L (%)": round(pnl_pct, 2),
+                    })
+                except Exception:
+                    rows.append({"Ticker": t, "Currency": "ERR", "Qty": qty, "Buy Price": buy})
+
+        for curr, vals in totals.items():
+            sym = "₹" if curr == "INR" else "$"
+            net_pnl = vals["current"] - vals["invested"]
+            net_pct = (net_pnl / vals["invested"]) * 100 if vals["invested"] else 0.0
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"{curr} Invested", f"{sym}{vals['invested']:,.2f}")
+            m2.metric(f"{curr} Current Value", f"{sym}{vals['current']:,.2f}")
+            m3.metric(f"{curr} Net P&L", f"{sym}{net_pnl:,.2f}", f"{net_pct:+.2f}%")
+
+        df_port = pd.DataFrame(rows)
+        st.dataframe(df_port, use_container_width=True)
+
+        col_ai, col_del = st.columns([2, 1])
+        with col_ai:
+            if st.button("🤖 Run AI Portfolio Risk Check", type="primary"):
+                with st.spinner("Ultron is auditing your portfolio..."):
+                    prompt = (
+                        f"Address the user as {user_name}. Analyze this live stock portfolio:\n"
+                        f"{df_port.to_string(index=False)}\n\n"
+                        "Give a concise risk audit: concentration risk, winners vs laggards, "
+                        "and 3 actionable suggestions."
+                    )
+                    reply_text, used_model = ask_ultron(prompt)
+                    st.markdown(reply_text)
+                    st.caption(f"Analyzed by {used_model}")
+
+        with col_del:
+            remove_idx = st.selectbox(
+                "Remove a holding:",
+                options=range(len(portfolio)),
+                format_func=lambda i: f"{portfolio[i]['ticker']} ({portfolio[i]['qty']} @ {portfolio[i]['buy_price']})"
+            )
+            if st.button("🗑️ Remove Selected"):
+                portfolio.pop(remove_idx)
+                with open(PORTFOLIO_FILE, "w", encoding="utf-8") as f:
+                    json.dump(portfolio, f, indent=2)
+                st.rerun()
