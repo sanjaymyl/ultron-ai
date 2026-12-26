@@ -15,6 +15,7 @@ API_KEY = st.secrets["GEMINI_API_KEY"]
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
 MEMORY_FILE = "ultron_memory.json"
 WATCHLIST_FILE = "ultron_watchlist.json"
+PORTFOLIO_FILE = "ultron_portfolio.json"
 DEFAULT_WATCHLIST = ["RELIANCE.NS", "TCS.NS", "INFY.NS", "NVDA", "AAPL"]
 
 st.set_page_config(page_title="ULTRON: Global AI Market Desk", page_icon="🤖", layout="wide")
